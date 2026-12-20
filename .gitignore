@@ -3,3 +3,7 @@ dist/
 *.tsbuildinfo
 .DS_Store
 __pycache__/
+# Private publisher source evidence; never distribute with the website.
+/data/reactions/source-archive/*.zip
+# Local Cloudflare deployment tools and authentication state.
+/.cloudflare/

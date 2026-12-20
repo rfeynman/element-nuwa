@@ -12,7 +12,9 @@
     "test:challenges": "node --test scripts/test-challenges.mjs",
     "test": "node --test scripts/test-*.mjs",
     "data:refresh": "python3 scripts/data/import_explorer.py --download",
-    "data:promote": "python3 scripts/data/import_explorer.py --promote"
+    "data:promote": "python3 scripts/data/import_explorer.py --promote",
+    "publish:web": "python3 publish_git.py",
+    "publish:cloudflare": "python3 publish_flare.py"
   },
   "dependencies": {
     "react": "^19.0.0",

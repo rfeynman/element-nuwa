@@ -8,7 +8,10 @@ import ts from 'typescript';
 const directory=await mkdtemp(join(tmpdir(),'orbital-model-'));
 const source=await readFile(new URL('../src/features/electrons/orbitals.ts',import.meta.url),'utf8');
 await writeFile(join(directory,'model.mjs'),ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ES2022,target:ts.ScriptTarget.ES2022}}).outputText);
-const {occupiedSubshells,shellElectronTypes,orbitalTypes,orbitalColors,orbitalOrientations,realHarmonic,radialProbability,sampleOrbital,sampleCombinedCloud}=await import(pathToFileURL(join(directory,'model.mjs')).href);
+const {occupiedSubshells,shellElectronTypes,orbitalTypes,orbitalColors,orbitalOrientations,realHarmonic,radialProbability,sampleOrbital}=await import(pathToFileURL(join(directory,'model.mjs')).href);
+const hybridSource=await readFile(new URL('../src/features/electrons/hybrids.ts',import.meta.url),'utf8');
+await writeFile(join(directory,'hybrids.mjs'),ts.transpileModule(hybridSource.replace("'./orbitals'","'./model.mjs'"),{compilerOptions:{module:ts.ModuleKind.ES2022,target:ts.ScriptTarget.ES2022}}).outputText);
+const {examples,idealHybrids,bondColors,hybrids,sampleHybrids,hybridAmplitude}=await import(pathToFileURL(join(directory,'hybrids.mjs')).href);
 await rm(directory,{recursive:true,force:true});
 const data=JSON.parse(await readFile(new URL('../public/data/explorer.json',import.meta.url),'utf8'));
 const get=z=>data.elements.find(e=>e.z===z);
@@ -52,20 +55,45 @@ test('each orbital type has a unique color, correct orientation count, and no in
  for(const q of [[1,1,0],[0,0,0],[3,2,3],[8,0,0]])assert.throws(()=>sampleOrbital(...q));
 });
 
-test('combined clouds include only selected occupied types with occupancy-weighted samples',()=>{
- const shells=occupiedSubshells(get(92),data.elements),sample=sampleCombinedCloud(shells,['s','d','f'],7200);
- assert.equal(sample.points.length,7200);
- assert.deepEqual(new Set(sample.points.map(p=>p.type)),new Set(['s','d','f']));
- const total=shells.filter(s=>s.type!=='p').reduce((sum,s)=>sum+s.count,0);
- for(const type of ['s','d','f']){const expected=shells.filter(s=>s.type===type).reduce((sum,s)=>sum+s.count,0)/total;assert.ok(Math.abs(sample.points.filter(p=>p.type===type).length/7200-expected)<.002)}
- assert.deepEqual(sampleCombinedCloud(shells,['f'],60),sampleCombinedCloud(shells,['f'],60));
- assert.deepEqual(sampleCombinedCloud(shells,[]).points,[]);
- assert.ok(sample.points.every(p=>[p.x,p.y,p.z].every(Number.isFinite)));
+test('hybrid orbitals point along the ideal linear, planar and tetrahedral directions',()=>{
+ for(const [kind,count,angle] of [['sp',2,180],['sp²',3,120],['sp³',4,109.47]]){
+  const {axes,partners}=hybrids[kind];
+  assert.equal(axes.length,count);
+  assert.equal(partners.length,count);
+  for(const [i,axis] of axes.entries()){
+   assert.ok(Math.abs(Math.hypot(...axis)-1)<1e-12);
+   for(const other of axes.slice(i+1)){
+    const dot=axis.reduce((sum,v,j)=>sum+v*other[j],0);
+    assert.ok(Math.abs(180*Math.acos(dot)/Math.PI-angle)<.005);
+   }
+  }
+ }
 });
-test('equal orientation averaging gives a spherical filled p-cloud angular moment',()=>{
- const combined=sampleCombinedCloud([{n:2,type:'p',count:6}],['p'],12000);
- const moment=combined.points.reduce((sum,p)=>sum+p.z*p.z/(p.x*p.x+p.y*p.y+p.z*p.z),0)/combined.points.length;
- assert.ok(Math.abs(moment-1/3)<.015,`combined p mean cos² theta = ${moment}`);
+test('signed sp mixing cancels on one side and preserves total density across both hybrids',()=>{
+ const r=4;
+ assert.equal(hybridAmplitude(r,-2,1),0);
+ assert.ok(hybridAmplitude(r,2,1)>0);
+ for(const x of [-3,-1,0,2,4]){
+  const sum=hybridAmplitude(r,x,1)**2+hybridAmplitude(r,-x,1)**2;
+  assert.ok(Math.abs(sum-((r-2)**2+x*x))<1e-12);
+ }
+});
+test('each color samples a directional hybrid with the expected hydrogenic dipole moment',()=>{
+ for(const [kind,{axes}] of Object.entries(hybrids)){
+  const {points}=sampleHybrids(hybrids[kind],6000);
+  assert.equal(new Set(points.map(p=>p.color)).size,axes.length);
+  // <2s|z|2p_z> = 3 in the outer-positive 2s phase and atomic units.
+  const mean=6*Math.sqrt(axes.length-1)/axes.length;
+  axes.forEach((axis,bond)=>{
+   const cloud=points.filter(p=>p.bond===bond);
+   assert.equal(cloud.length,6000);
+   assert.equal(new Set(cloud.map(p=>p.color)).size,1);
+   for(const [j,coord] of ['x','y','z'].entries()){
+    const measured=cloud.reduce((sum,p)=>sum+p[coord],0)/cloud.length;
+    assert.ok(Math.abs(measured-mean*axis[j])<.16,kind+' direction '+bond+' '+coord);
+   }
+  });
+ }
 });
 
 test('shell preview assigns carbon electrons to the same s/p colors as the clouds',()=>{
@@ -87,4 +115,84 @@ test('missing or inconsistent configurations do not receive guessed shell colors
  assert.equal(shellElectronTypes({...get(6),shells:[2,3]},data.elements),null);
  assert.equal(shellElectronTypes({...get(6),shells:null},data.elements),null);
  assert.equal(shellElectronTypes({...get(6),configuration:'[He] 2s2 2p8'},data.elements),null);
+});
+
+test('selected-element examples have complete labels, directions, colors and references',()=>{
+ const known=new Set(data.elements.map(e=>e.symbol));
+ for(const [symbol,models] of Object.entries(examples)){
+  assert.ok(known.has(symbol));
+  for(const model of models){
+   assert.match(model.source,/^https:\/\//);
+   assert.equal(model.axes.length,model.partners.length);
+   assert.equal(new Set(bondColors.slice(0,model.axes.length)).size,model.axes.length);
+   assert.ok(model.partners.every(p=>p==='LP'||known.has(p)));
+   for(const axis of model.axes)assert.ok(Math.abs(Math.hypot(...axis)-1)<1e-10);
+   if(!model.kind){
+    assert.equal(sampleHybrids(model,20).points.length,0);
+    continue;
+   }
+   const points=sampleHybrids(model,900).points;
+   for(const [i,u] of model.axes.entries()){
+    const cloud=points.filter(p=>p.bond===i);
+    assert.equal(cloud.length,900);
+    assert.ok(cloud.reduce((total,p)=>total+p.x*u[0]+p.y*u[1]+p.z*u[2],0)>0);
+    for(const [j,v] of model.axes.entries()){
+     if(i===j)continue;
+     const ratios=model.ratios??model.axes.map(()=>model.axes.length-1);
+     const overlap=1+Math.sqrt(ratios[i]*ratios[j])*u.reduce((sum,c,m)=>sum+c*v[m],0);
+     assert.ok(Math.abs(overlap)<1e-10,model.molecule);
+    }
+   }
+  }
+ }
+});
+test('water, oxygen difluoride and pyramidal molecules display their own bond angles and lone pairs',()=>{
+ for(const [model,angle,bonds] of [[examples.O[0],104.5,2],[examples.O[1],103.1,2],[examples.N[0],106.7,3],[examples.P[0],100.1,3]]){
+  assert.equal(model.partners.filter(p=>p==='LP').length,4-bonds);
+  for(let i=0;i<bonds;i++)for(let j=0;j<i;j++){
+   const dot=model.axes[i].reduce((sum,c,m)=>sum+c*model.axes[j][m],0);
+   assert.ok(Math.abs(Math.acos(dot)*180/Math.PI-angle)<1e-8);
+  }
+ }
+ assert.equal(examples.N[1].partners.includes('LP'),false);
+ assert.deepEqual(examples.U[0].guides,['5f','6d']);
+});
+
+test('all 118 elements have an element-specific case and physically allowed atomic guides',()=>{
+ assert.equal(data.elements.length,118);
+ for(const e of data.elements){
+  const models=examples[e.symbol];
+  assert.ok(models?.length,e.symbol);
+  for(const model of models){
+   assert.ok(model.molecule.includes(e.symbol),model.molecule);
+   for(const guide of model.guides??[]){
+    const l=orbitalTypes.indexOf(guide[1]),n=Number(guide[0]);
+    assert.ok(l>=0&&l<n&&n<=e.period,guide);
+   }
+   if(model.molecule.startsWith('Hypothetical')){
+    assert.equal(model.kind,undefined);
+    assert.equal(model.site,true);
+    assert.equal(model.axes.length,1);
+   }
+  }
+ }
+});
+test('ideal mixing respects the first shell and generates forward-directed ns/np hybrids through period seven',()=>{
+ assert.deepEqual(idealHybrids(1),[]);
+ for(let n=2;n<=7;n++){
+  const ideal=idealHybrids(n);
+  assert.deepEqual(ideal.map(m=>m.kind),['sp','sp²','sp³']);
+  for(const model of ideal){
+   assert.equal(model.practice,true);
+   assert.deepEqual(model.partners,[]);
+   const {points}=sampleHybrids(model,2500);
+   for(const [i,axis] of model.axes.entries()){
+    const cloud=points.filter(p=>p.bond===i);
+    const mean=cloud.reduce((sum,p)=>sum+p.x*axis[0]+p.y*axis[1]+p.z*axis[2],0)/cloud.length;
+    // Hydrogenic <ns|rho cos(theta)|np_z> = sqrt(3(n²-1)), rho=2Zr/(n a0).
+    const k=model.axes.length-1,expected=2*Math.sqrt(3*(n*n-1)*k)/(k+1);
+    assert.ok(Math.abs(mean-expected)<.08*expected,`${n} ${model.kind} expected ${expected}, saw ${mean}`);
+   }
+  }
+ }
 });

@@ -142,3 +142,5 @@ The browser title is now **Element Nuwa — the best periodic table of elements*
 The official tracker loads once per page load; local previews do not record visits. Scientific interactions use packaged data, and hovering or reacting does not record extra page views. The counter reads the provider's shared `TOTAL` count, which can be cached for up to four hours. It does not count registered accounts or identify students. If statistics cannot be fetched, the footer shows an unavailable message rather than an invented number.
 
 Configuration is in `public/analytics.json`. To change providers/sites, review [GoatCounter's counter documentation](https://www.goatcounter.com/help/visitor-counter). The public counter permission must remain enabled in the site's settings. All 535 tests and the TypeScript/production build pass. Scientific datasets and Google ownership verification are unchanged. See [release evidence](references/release-1.6.1.md).
+
+[Publish this website yourself](PUBLISHING.md).

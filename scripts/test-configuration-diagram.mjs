@@ -25,7 +25,7 @@ const get=z=>dataset.elements.find(e=>e.z===z);
 const render=element=>renderToStaticMarkup(createElement(Diagram,{element,dataset}));
 test('carbon opens a diagonal configuration diagram rather than a cloud canvas',()=>{
  const html=render(get(6));
- assert.match(html,/Electron filling diagram/);assert.doesNotMatch(html,/<canvas|Rotate cloud|Combine clouds/);
+ assert.match(html,/Electron filling diagram/);assert.doesNotMatch(html,/<canvas|Rotate cloud|Hybrid orbitals/);
  for(const [shell,count] of [['1s',2],['2s',2],['2p',2],['3d',0],['8s',0]])assert.ok(html.includes(`data-subshell="${shell}" data-electrons="${count}"`));
  assert.equal((html.match(/<line /g)||[]).length,8);
  for(let n=1;n<=8;n++)assert.ok(html.includes(`n = ${n}`));
